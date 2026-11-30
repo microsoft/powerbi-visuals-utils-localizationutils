@@ -30,7 +30,7 @@ jobs:
         with:
           token: ${{ steps.app-token.outputs.token }}
           submodules: recursive
-          persist-credentials: true
+          persist-credentials: false
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: '20'
@@ -45,6 +45,9 @@ jobs:
         run: |
           # Without nullglob a pattern that matches nothing is passed through literally.
           shopt -s nullglob
+          if [ -n "$(find visuals -maxdepth 1 -type l; find localizations visuals/*/stringResources -type l)" ]; then
+            echo "::error::Symbolic links are not allowed in localization paths"; exit 1
+          fi
           for file in ./visuals/*/stringResources/en-US/resources.resjson; do
             substring="visuals/"
             target="${file/$substring/localizations/}"
