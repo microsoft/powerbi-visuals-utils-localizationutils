@@ -33,7 +33,7 @@ param(
     [Parameter(Mandatory = $true)] [string] $AppId,
     [Parameter(Mandatory = $true)] [string] $RepoOwner,
     [Parameter(Mandatory = $true)] [string] $RepoName,
-    [Parameter(Mandatory = $false)] [string] $OutputVariableName = 'GITHUB_APP_TOKEN'
+    [Parameter(Mandatory = $false)] [ValidatePattern('\A[A-Za-z_][A-Za-z0-9_]*\z')] [string] $OutputVariableName = 'GITHUB_APP_TOKEN'
 )
 
 $ErrorActionPreference = 'Stop'
