@@ -57,6 +57,11 @@ and opens a `new_translations` PR in every visual repository. `en-US` is not dis
 is owned by the visual repository, so copying it back could revert English strings added
 there since the last harvest. Files whose only difference is
 the line ending are reverted before committing to avoid CRLF-only noise.
+A folder under `localizations/` is only distributed when `visuals/<visual>` is a submodule
+registered in `.gitmodules` whose URL is `https://github.com/microsoft/<visual>`, apart from
+case and an optional `.git` ending; other folders are skipped, so a folder name alone cannot
+point the job at another repository. The App token and the pull request use the repository
+name as that URL writes it.
 
 There is no separate schedule for distribution — the push event is the signal, and
 `workflow_dispatch` covers retries after a partial failure.
@@ -67,9 +72,9 @@ Both automations act as a dedicated GitHub App rather than a user personal acces
 The App is installed on this repository and on every visual repository, with
 **Contents: write** and **Pull requests: write** permissions.
 
-* GitHub Actions mint an installation token per job with `actions/create-github-app-token@v2`.
-  `repositories` is intentionally omitted so the token covers every repo in the organization
-  where the App is installed.
+* GitHub Actions mint an installation token per job with `actions/create-github-app-token`,
+  limited with `repositories` to what that job writes to: this repository for harvest, and
+  the visuals being updated for distribute.
 * The Azure DevOps pipeline mints the same kind of token with
   [.pipelines/get-github-app-token.ps1](.pipelines/get-github-app-token.ps1).
 
@@ -95,14 +100,18 @@ previous run. Callers only have to check whether it succeeded.
 
 ## Adding a visual to the localization flow
 
-1. Add the visual repository as a submodule:
+1. Add the visual repository as a submodule, writing the repository name exactly as GitHub
+   shows it. Distribution requests the App token and opens the pull request with the name
+   from this URL, and skips the visual if the folder name differs from it by more than case:
    ```powershell
    cd visuals
    git submodule add https://github.com/microsoft/<repo-name>
    ```
 2. Add a `LocItem` entry for the visual to [LocProject.json](LocProject.json).
 3. Ask a maintainer to install the localization GitHub App on the new repository with
-   **Contents: write** and **Pull requests: write** permissions.
+   **Contents: write** and **Pull requests: write** permissions. Distribution requests one
+   token for every visual it updates, so a visual without the App fails the whole run, not
+   just its own update.
 4. In the new repository: *Settings > General > Pull Requests* — enable
   **Automatically delete head branches**.
 5. Open a pull request with the changes above against `main`.
@@ -126,6 +135,7 @@ branch means a rerun updates the existing PR instead of creating a new one.
 
 **Distribute translations to visuals** also takes an `only` input: a folder name under
 `visuals/`, for example `powerbi-visuals-asterplot`, to retry a single repository instead
-of all of them. Leave it empty to update every visual. A name that does not exist fails the
-run rather than quietly updating nothing.
+of all of them. Leave it empty to update every visual. A name that is not a registered
+submodule with translations under `localizations/` fails the run rather than quietly
+updating nothing.
 
