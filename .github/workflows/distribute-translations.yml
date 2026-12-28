@@ -23,39 +23,87 @@ concurrency:
 env:
   BOT_BRANCH: new_translations
   ONLY_REPO: ${{ inputs.only }}
+  REPO_OWNER: 'microsoft'
 
 jobs:
   update_other_localizations:
     environment: update localizations
     runs-on: ubuntu-latest
+    # Only for checkout; every write goes through the App token.
+    permissions:
+      contents: read
     # Below the one hour lifetime of the App token, so the job dies before its credentials do.
     timeout-minutes: 40
     steps:
+      # The default token can clone this repository and the public visual submodules. The App
+      # token is minted after the list step, once the repositories it needs are known.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - name: List visuals to update
+        id: visuals
+        run: |
+          # Folder names under localizations/ come in with translation PRs, so they alone must not
+          # decide which repositories the job writes to. A folder is only kept when visuals/<name>
+          # is registered in .gitmodules, checkout initialized it as a submodule, and its URL is
+          # https://github.com/<owner>/<name>, ignoring case and an optional .git. The token and
+          # the pull request use the repository name as the URL writes it.
+          shopt -s nullglob
+          declare -A submoduleUrls=()
+          while read -r key path; do
+            submoduleUrls["$path"]=$(git config -f .gitmodules --get "${key%.path}.url" || true)
+          done < <(git config -f .gitmodules --get-regexp '^submodule\..*\.path$')
+          folders=()
+          repositories=()
+          for sourcePath in localizations/*/; do
+            folder=$(basename "$sourcePath")
+            if [ -n "$ONLY_REPO" ] && [ "$folder" != "$ONLY_REPO" ]; then
+              continue
+            fi
+            if [[ ! $folder =~ ^[A-Za-z0-9._-]+$ ]] || [ -z "${submoduleUrls["visuals/$folder"]+set}" ] ||
+              [ ! -e "visuals/$folder/.git" ]; then
+              echo "Skipping localizations/$folder: visuals/$folder is not a registered submodule"
+              continue
+            fi
+            url=${submoduleUrls["visuals/$folder"]}
+            repoName=
+            if [[ $url =~ ^https://github\.com/([A-Za-z0-9-]+)/([A-Za-z0-9._-]+)$ ]] &&
+              [ "${BASH_REMATCH[1],,}" = "${REPO_OWNER,,}" ]; then
+              repoName=${BASH_REMATCH[2]%.git}
+            fi
+            if [ "${repoName,,}" != "${folder,,}" ]; then
+              echo "Skipping localizations/$folder: visuals/$folder points to '$url', not to $REPO_OWNER/$folder"
+              continue
+            fi
+            if [ ! -d "localizations/$folder/stringResources" ]; then
+              echo "No localizations for $folder, skipping"
+              continue
+            fi
+            folders+=("$folder")
+            repositories+=("$repoName")
+          done
+          # Otherwise a typo skips every repository and the run still reports success. An empty
+          # list must not reach the token step either: `owner` without `repositories` gives a
+          # token for every repository the App is installed on.
+          if (( ${#folders[@]} == 0 )); then
+            echo "::error title=Unknown visual::No visual${ONLY_REPO:+ named $ONLY_REPO} has both a submodule under visuals/ and translations under localizations/"
+            exit 1
+          fi
+          echo "folders=$(IFS=,; echo "${folders[*]}")" >> "$GITHUB_OUTPUT"
+          echo "repositories=$(IFS=,; echo "${repositories[*]}")" >> "$GITHUB_OUTPUT"
       - name: Generate GitHub App token
         id: app-token
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with:
           app-id: ${{ secrets.LOC_APP_ID }}
           private-key: ${{ secrets.LOC_APP_PRIVATE_KEY }}
-          # Omit `repositories` so the token has access to every repo in the org
-          # where the App is installed (localizationutils + every powerbi-visuals-* submodule).
           owner: ${{ github.repository_owner }}
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          token: ${{ steps.app-token.outputs.token }}
-          submodules: recursive
-          persist-credentials: false
+          # Only the visual repositories this run opens pull requests in.
+          repositories: ${{ steps.visuals.outputs.repositories }}
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: '20'
-      - name: Check the requested visual exists
-        if: inputs.only != ''
-        run: |
-          # Otherwise a typo skips every repository and the run still reports success.
-          if [ ! -d "visuals/$ONLY_REPO" ]; then
-            echo "::error title=Unknown visual::No visuals/$ONLY_REPO in this repository"
-            exit 1
-          fi
       - name: Configure Git
         run: git config --global core.autocrlf false
       - name: Update submodules
@@ -74,14 +122,12 @@ jobs:
           if [ -n "$(find visuals -maxdepth 1 -type l; find localizations visuals/*/stringResources -type l)" ]; then
             echo "::error::Symbolic links are not allowed in localization paths"; exit 1
           fi
-          for visualPath in ./localizations/*; do 
-            repoName=$(echo $visualPath| cut -d'/' -f 3)
-            if [ -n "$ONLY_REPO" ] && [ "$repoName" != "$ONLY_REPO" ]; then
-              continue
-            fi
-            echo "::group::Copy to $repoName"
-              sourceRoot="$visualPath/stringResources"
-              targetRoot="visuals/$repoName/stringResources"
+          IFS=, read -ra folders <<< "$FOLDERS"
+          for folder in "${folders[@]}"; do
+            echo "::group::Copy to $folder"
+              sourceRoot="localizations/$folder/stringResources"
+              targetRoot="visuals/$folder/stringResources"
+              # The list step only keeps submodules that checkout initialized, so this never adds a folder under visuals/.
               mkdir -p "$targetRoot"
               # en-US is owned by the visual repo; copying it back would revert strings added since the last harvest.
               for existing in "$targetRoot"/*/; do
@@ -97,24 +143,19 @@ jobs:
               done
             echo "::endgroup::"
           done;
+        env:
+          FOLDERS: ${{ steps.visuals.outputs.folders }}
       - name: Update visual repositories
         run: |
-          shopt -s nullglob
           mainFolder=$PWD
           failedRepos=()
-          for folder in visuals/*; do
-            repoName=$(echo $folder| cut -d'/' -f 2)
-            if [ -n "$ONLY_REPO" ] && [ "$repoName" != "$ONLY_REPO" ]; then
-              continue
-            fi
-            # Asks the source, not the target: the copy step above creates the target directory,
-            # so checking it would only ever detect visuals missing from localizations/.
-            if [ ! -d "$mainFolder/localizations/$repoName/stringResources" ]; then
-              echo "No localizations for $repoName, skipping"
-              continue
-            fi
+          # The list step writes both lists in the same order.
+          IFS=, read -ra folders <<< "$FOLDERS"
+          IFS=, read -ra repositories <<< "$REPOSITORIES"
+          for i in "${!folders[@]}"; do
+            repoName=${repositories[i]}
             echo "::group::Commit to $repoName"  
-              cd "$mainFolder/$folder"
+              cd "$mainFolder/visuals/${folders[i]}"
               changedFiles="$(git diff --name-only)"
               if [[ $changedFiles != "" ]]; then
                 while IFS= read -r filePath; do
@@ -144,5 +185,6 @@ jobs:
             exit 1
           fi
         env:
-          REPO_OWNER: 'microsoft'
+          FOLDERS: ${{ steps.visuals.outputs.folders }}
+          REPOSITORIES: ${{ steps.visuals.outputs.repositories }}
           GH_TOKEN: ${{ steps.app-token.outputs.token }}

@@ -26,6 +26,9 @@ jobs:
           app-id: ${{ secrets.LOC_APP_ID }}
           private-key: ${{ secrets.LOC_APP_PRIVATE_KEY }}
           owner: ${{ github.repository_owner }}
+          # The only repository this job writes to; the visual submodules are public, so the
+          # token does not need them to clone.
+          repositories: powerbi-visuals-utils-localizationutils
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           token: ${{ steps.app-token.outputs.token }}
