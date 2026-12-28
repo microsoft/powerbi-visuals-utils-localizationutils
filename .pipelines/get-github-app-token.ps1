@@ -7,8 +7,9 @@
     Signs a JWT (RS256) with the App's private key, resolves the installation
     id for the target repository, then calls
     POST /app/installations/{id}/access_tokens to obtain a token valid for
-    ~1 hour. The token is registered via `##vso[task.setvariable ...]` so it
-    is masked in logs and available to subsequent tasks in the same job.
+    ~1 hour and limited to that repository. The token is registered via
+    `##vso[task.setvariable ...]` so it is masked in logs and available to
+    subsequent tasks in the same job.
 
     Requires PowerShell 7+ (System.Security.Cryptography.RSA.ImportFromPem).
 
@@ -19,8 +20,8 @@
     Owner (org or user) of the target repository.
 
 .PARAMETER RepoName
-    Name of the target repository. Used only to look up the installation id;
-    the resulting token grants access to every repo the installation covers.
+    Name of the target repository. Used to look up the installation id, and
+    the token can access only this repository.
 
 .PARAMETER OutputVariableName
     Pipeline variable name to publish. Defaults to GITHUB_APP_TOKEN.
@@ -102,8 +103,12 @@ $apiHeaders = @{
 $installation = Invoke-RestMethod -Method Get -Headers $apiHeaders `
     -Uri "https://api.github.com/repos/$RepoOwner/$RepoName/installation"
 
+# Without `repositories` the token would cover every repository the App is installed on.
+$tokenBody = @{ repositories = @($RepoName) } | ConvertTo-Json -Compress
+
 $tokenResp = Invoke-RestMethod -Method Post -Headers $apiHeaders `
-    -Uri "https://api.github.com/app/installations/$($installation.id)/access_tokens"
+    -Uri "https://api.github.com/app/installations/$($installation.id)/access_tokens" `
+    -ContentType 'application/json' -Body $tokenBody
 
 # --- Publish as a masked pipeline variable -------------------------------
 Write-Host "##vso[task.setvariable variable=$OutputVariableName;isSecret=true;issecret=true]$($tokenResp.token)"

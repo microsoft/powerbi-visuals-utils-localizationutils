@@ -76,7 +76,8 @@ The App is installed on this repository and on every visual repository, with
   limited with `repositories` to what that job writes to: this repository for harvest, and
   the visuals being updated for distribute.
 * The Azure DevOps pipeline mints the same kind of token with
-  [.pipelines/get-github-app-token.ps1](.pipelines/get-github-app-token.ps1).
+  [.pipelines/get-github-app-token.ps1](.pipelines/get-github-app-token.ps1), limited to
+  this repository, the only one it writes to.
 
 App credentials are stored as secrets in the GitHub environment / pipeline variable group
 and are never committed to this repository.
